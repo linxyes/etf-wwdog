@@ -42,9 +42,16 @@ jobs:
           TS=$(date +%s)
           curl -fSL --retry 2 --retry-delay 3 "https://raw.githubusercontent.com/NailX/etf-watchdog/main/data/snapshot.js?t=${TS}" -o /tmp/snapshot.js
           grep -q '"generated_at"' /tmp/snapshot.js
-          cp /tmp/snapshot.js data/snapshot.js
           if curl -fSL --retry 2 --retry-delay 3 "https://raw.githubusercontent.com/NailX/etf-watchdog/main/data/shares_history.json?t=${TS}" -o /tmp/shares_history.json; then
             python3 -c "import json; json.load(open('/tmp/shares_history.json'))"
+          else
+            rm -f /tmp/shares_history.json
+          fi
+          # Base on the latest remote commit to avoid fetch-first rejections
+          git fetch origin main
+          git reset --hard origin/main
+          cp /tmp/snapshot.js data/snapshot.js
+          if [ -f /tmp/shares_history.json ]; then
             cp /tmp/shares_history.json data/shares_history.json
           fi
           git config user.name "github-actions[bot]"
@@ -52,7 +59,7 @@ jobs:
           git add data/snapshot.js data/shares_history.json
           if ! git diff --cached --quiet; then
             git commit -m "chore: sync snapshot $(date -u +%m%d-%H%M)"
-            git push
+            git push origin HEAD:main
           fi
 
       - name: Setup Pages
