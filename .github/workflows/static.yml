@@ -7,7 +7,8 @@ on:
 
   # UTC 01:00-07:55 == Asia/Shanghai 09:00-15:55, Mon-Fri
   schedule:
-    - cron: "*/5 1-7 * * 1-5"
+    # Every 6 min, offset by 3 min from upstream (0,6,12,...) to avoid GitHub peak-minute skips
+    - cron: "3,9,15,21,27,33,39,45,51,57 1-7 * * 1-5"
 
   workflow_dispatch:
 
