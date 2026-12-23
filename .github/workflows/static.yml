@@ -1,27 +1,21 @@
-# Deploy static content to Pages + keep snapshot in sync with upstream
+# Build ETF snapshot from live public APIs and deploy to GitHub Pages
 name: Deploy static content to Pages
 
 on:
-  # Runs on pushes targeting the default branch
   push:
     branches: ["main"]
 
-  # Sync upstream ETF snapshot every 5 minutes during CN trading hours
   # UTC 01:00-07:55 == Asia/Shanghai 09:00-15:55, Mon-Fri
   schedule:
     - cron: "*/5 1-7 * * 1-5"
 
-  # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
-# Allow committing synced snapshot and deploying to GitHub Pages
 permissions:
   contents: write
   pages: write
   id-token: write
 
-# Allow only one concurrent deployment, skipping runs queued between the run in-progress and latest queued.
-# However, do NOT cancel in-progress runs as we want to allow these production deployments to complete.
 concurrency:
   group: "pages"
   cancel-in-progress: false
@@ -32,42 +26,60 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Shanghai
     steps:
-      - name: Checkout
+      - name: Checkout and align remote main
         uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
 
-      - name: Sync snapshot from upstream
+      - name: Align remote main
         run: |
-          set -e
-          TS=$(date +%s)
-          curl -fSL --retry 2 --retry-delay 3 "https://raw.githubusercontent.com/NailX/etf-watchdog/main/data/snapshot.js?t=${TS}" -o /tmp/snapshot.js
-          grep -q '"generated_at"' /tmp/snapshot.js
-          if curl -fSL --retry 2 --retry-delay 3 "https://raw.githubusercontent.com/NailX/etf-watchdog/main/data/shares_history.json?t=${TS}" -o /tmp/shares_history.json; then
-            python3 -c "import json; json.load(open('/tmp/shares_history.json'))"
-          else
-            rm -f /tmp/shares_history.json
-          fi
-          # Base on the latest remote commit to avoid fetch-first rejections
           git fetch origin main
           git reset --hard origin/main
-          cp /tmp/snapshot.js data/snapshot.js
-          if [ -f /tmp/shares_history.json ]; then
-            cp /tmp/shares_history.json data/shares_history.json
-          fi
+
+      - name: Daily baseline date
+        id: date
+        run: echo "today=$(date +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache daily baseline (20-day avg + intraday shape)
+        uses: actions/cache@v4
+        with:
+          path: data/cache.json
+          key: etf-baseline-${{ steps.date.outputs.today }}
+
+      - name: Probe public data endpoints
+        run: |
+          echo "--- Tencent qt.gtimg.cn ---"
+          curl -sS -m 12 "https://qt.gtimg.cn/q=sh510300" | head -c 240 || true
+          echo ""
+          echo "--- Sina quotes.sina.cn ---"
+          curl -sS -m 12 "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_x=/CN_MarketDataService.getKLineData?symbol=sh510300&scale=240&ma=no&datalen=2" | head -c 240 || true
+          echo ""
+
+      - name: Generate snapshot from live APIs
+        run: python3 update_data.py
+
+      - name: Commit and push snapshot if changed
+        run: |
+          set -e
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/snapshot.js data/shares_history.json
-          if ! git diff --cached --quiet; then
-            git commit -m "chore: sync snapshot $(date -u +%m%d-%H%M)"
-            git push origin HEAD:main
+          if git diff --cached --quiet; then
+            echo "snapshot unchanged, skip commit"
+            exit 0
           fi
+          git commit -m "snapshot $(date '+%m%d %H:%M')"
+          git push origin HEAD:main
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          # Upload entire repository
           path: '.'
       - name: Deploy to GitHub Pages
         id: deployment
