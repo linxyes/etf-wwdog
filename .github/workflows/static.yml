@@ -23,6 +23,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.event_name != 'push' || github.actor != 'github-actions[bot]'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -30,16 +31,10 @@ jobs:
     env:
       TZ: Asia/Shanghai
     steps:
-      - name: Checkout and align remote main
+      - name: Checkout
         uses: actions/checkout@v4
         with:
           ref: main
-          fetch-depth: 0
-
-      - name: Align remote main
-        run: |
-          git fetch origin main
-          git reset --hard origin/main
 
       - name: Daily baseline date
         id: date
@@ -50,15 +45,6 @@ jobs:
         with:
           path: data/cache.json
           key: etf-baseline-${{ steps.date.outputs.today }}
-
-      - name: Probe public data endpoints
-        run: |
-          echo "--- Tencent qt.gtimg.cn ---"
-          curl -sS -m 12 "https://qt.gtimg.cn/q=sh510300" | head -c 240 || true
-          echo ""
-          echo "--- Sina quotes.sina.cn ---"
-          curl -sS -m 12 "https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_x=/CN_MarketDataService.getKLineData?symbol=sh510300&scale=240&ma=no&datalen=2" | head -c 240 || true
-          echo ""
 
       - name: Generate snapshot from live APIs
         run: python3 update_data.py
@@ -73,15 +59,21 @@ jobs:
             echo "snapshot unchanged, skip commit"
             exit 0
           fi
-          git commit -m "snapshot $(date '+%m%d %H:%M')"
+          git commit -m "snapshot $(date '+%m%d %H:%M') [skip ci]"
           git push origin HEAD:main
+
+      - name: Stage public files
+        run: |
+          mkdir -p _site/data
+          cp index.html _site/
+          cp data/snapshot.js data/shares_history.json _site/data/
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: '.'
+          path: _site
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
