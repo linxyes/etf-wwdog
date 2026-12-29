@@ -1,0 +1,154 @@
+# 交易时段自持循环抓取 ETF 快照：
+#   - 每约 5 分钟生成 data/snapshot.js、提交并推送，再触发 Pages 发布
+#   - GitHub 定时触发在高峰期会被大量丢弃（原 6 分钟 cron 实测只跑到 1~1.5 小时一次），
+#     所以主更新靠一个最长约 5 小时的循环任务；接近作业上限前会自我续派下一段，覆盖到收盘
+#   - schedule 仅作兜底，保证每天至少有一段循环被拉起
+name: Update ETF snapshot
+
+on:
+  schedule:
+    # 兜底：北京 08:07-15:07 每小时一次（GitHub 会延迟/丢弃，由循环任务兜住交易时段）
+    - cron: "7 0-7 * * 1-5"
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths:
+      - ".github/workflows/update.yml"
+      - "update_data.py"
+
+permissions:
+  contents: write
+  actions: write
+
+# 同一时间只跑一个循环；后触发的排队等待接管，不互相取消
+concurrency:
+  group: etf-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      TZ: Asia/Shanghai
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Daily baseline date
+        id: date
+        run: echo "today=$(date +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache daily baseline (20-day avg + intraday shape)
+        uses: actions/cache@v4
+        with:
+          path: data/cache.json
+          key: etf-baseline-${{ steps.date.outputs.today }}
+
+      - name: Update loop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set +e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          ts() { TZ=Asia/Shanghai date '+%F %T'; }
+
+          do_round() {
+            # 1) 生成快照，单轮最多 180 秒
+            timeout --kill-after=10 180 python3 -u update_data.py
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "[$(ts)] 抓取失败 rc=$rc，保留旧快照"
+              return 1
+            fi
+
+            # 2) 先备份产物，再对齐远端后覆盖回去提交（避免 reset 冲掉刚抓的数据）
+            cp data/snapshot.js /tmp/snap_snapshot.js
+            cp data/shares_history.json /tmp/snap_shares_history.json
+            pushed=0
+            for i in 1 2 3; do
+              if ! git fetch -q origin main; then
+                echo "[$(ts)] git fetch 失败，第 $i 次重试"
+                sleep 3
+                continue
+              fi
+              git reset -q --hard origin/main
+              cp /tmp/snap_snapshot.js data/snapshot.js
+              cp /tmp/snap_shares_history.json data/shares_history.json
+              git add data/snapshot.js data/shares_history.json
+              if git diff --cached --quiet; then
+                echo "[$(ts)] 数据无变化，跳过提交"
+                return 0
+              fi
+              git commit -q -m "snapshot $(date '+%m%d %H:%M') [skip ci]"
+              if git push -q origin HEAD:main; then
+                echo "[$(ts)] 已推送 $(git rev-parse --short HEAD)"
+                pushed=1
+                break
+              fi
+              echo "[$(ts)] git push 失败，第 $i 次重试"
+              sleep 3
+            done
+            if [ "$pushed" != "1" ]; then
+              echo "[$(ts)] 推送连续失败，本轮放弃"
+              return 1
+            fi
+
+            # 3) 显式触发 Pages 发布（GITHUB_TOKEN 推送不会触发 push 事件）
+            if gh workflow run static.yml --repo "$REPO" --ref main; then
+              echo "[$(ts)] 已触发 Pages 发布"
+            else
+              echo "[$(ts)] 触发 Pages 发布失败，下轮补发"
+            fi
+            return 0
+          }
+
+          now=$(date +%s)
+          dow=$(TZ=Asia/Shanghai date +%u)
+          open_at=$(TZ=Asia/Shanghai date -d "today 09:00:00" +%s)
+          close_end=$(TZ=Asia/Shanghai date -d "today 15:59:00" +%s)
+
+          # 仅交易日 09:00-15:59 走自持循环；其余时间只跑一轮（收盘后/手动/周末）
+          if [ "$dow" -le 5 ] && [ "$now" -lt "$close_end" ]; then
+            if [ "$now" -lt "$open_at" ]; then
+              wait=$(( open_at - now ))
+              if [ "$wait" -le 3000 ]; then
+                echo "[$(ts)] 未到开盘，等待至 09:00"
+                sleep "$wait"
+              else
+                echo "[$(ts)] 距开盘太久，只跑一轮"
+                do_round
+                exit $?
+              fi
+            fi
+            run_end=$(( $(date +%s) + 18000 ))   # 本段最长约 5 小时，留足余量不撞作业上限
+            [ "$run_end" -gt "$close_end" ] && run_end="$close_end"
+            echo "[$(ts)] 循环开始，本段运行至 $(date -d @"$run_end" '+%H:%M')"
+            while [ "$(date +%s)" -lt "$run_end" ]; do
+              T0=$(date +%s)
+              do_round
+              ok=$?
+              ELAPSED=$(( $(date +%s) - T0 ))
+              [ "$(date +%s)" -ge "$run_end" ] && break
+              if [ "$ok" = "0" ]; then
+                S=$(( 300 - ELAPSED ))
+              else
+                S=60
+              fi
+              [ "$S" -gt 0 ] && sleep "$S"
+            done
+            echo "[$(ts)] 本段循环结束"
+            # 还没到收盘就自我续派下一段，覆盖到 15:59
+            if [ "$(date +%s)" -lt "$close_end" ]; then
+              echo "[$(ts)] 续派下一段循环"
+              gh workflow run update.yml --repo "$REPO" --ref main || echo "[$(ts)] 续派失败，等待兜底定时触发"
+            fi
+            exit 0
+          else
+            do_round
+            exit $?
+          fi
