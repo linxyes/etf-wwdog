@@ -76,8 +76,6 @@ button{cursor:pointer;font-weight:600}
 button:hover{border-color:var(--ink3)}
 button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
 button.primary:hover{background:#333}
-button.tokenbtn{background:#fff6f2;color:#c2410c;border-color:#ffd0ba}
-button.tokenbtn:hover{background:#ffece3;border-color:#f4a67d}
 .patbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:-4px 0 12px;padding:10px 12px;background:#fff;border:1px solid var(--line);border-radius:10px}
 .patbar input{font-family:inherit;font-size:12px;padding:6px 9px;border:1px solid var(--line);border-radius:8px;width:250px;max-width:100%;outline:none;color:var(--ink)}
 .patbar input:focus{border-color:var(--blue)}
@@ -169,16 +167,14 @@ footer code{background:#f5f5f5;padding:2px 6px;border-radius:3px;font-size:11px;
   </div>
   <div class="grp">
     <button class="primary" id="refresh">立即刷新</button>
-    <button class="tokenbtn" id="patToggle" type="button">设置令牌 · 自动修复</button>
-    <span class="muted" id="patBadge" style="font-size:12px"></span>
+    <button id="patToggle" type="button">令牌</button>
     <span class="muted" id="autoInfo" style="font-size:12px">自动刷新：—</span>
   </div>
 </div>
 <div class="patbar" id="patBar" style="display:none">
   <span class="muted" style="font-size:12px">GitHub PAT（仅 etf-wwdog 仓库 Actions 写权限，用于快照过期自动修复 / 手动触发）：</span>
   <input id="patInput" type="password" placeholder="ghp_..." autocomplete="off">
-  <button id="patSave" type="button">保存并启用</button>
-  <button id="patFetch" type="button">手动触发抓取</button>
+  <button id="patSave" type="button">保存</button>
   <button id="patClear" type="button">清除</button>
   <span class="muted" id="patState" style="font-size:12px"></span>
 </div>
@@ -509,8 +505,6 @@ function setPat(v){try{if(v)localStorage.setItem(PAT_KEY,v);else localStorage.re
 function patUI(){
   var has=!!pat(),st=$('patState');
   st.textContent=has?'已保存（仅存本机浏览器）':'未设置 · 仅可重载静态快照';
-  $('patBadge').textContent=has?'自动修复已启用':'未启用自动修复';
-  $('patToggle').textContent=has?'令牌设置 · 已启用':'设置令牌 · 自动修复';
   $('patInput').value='';
 }
 function snapAgeSec(){
@@ -592,10 +586,6 @@ $('patSave').addEventListener('click',function(){
   var v=$('patInput').value.trim();
   if(!/^gh[pousr]_/.test(v)){$('patState').textContent='令牌格式不正确（应以 ghp_ 等开头）';return}
   setPat(v);patUI();
-});
-$('patFetch').addEventListener('click',function(){
-  if(!pat()){$('patState').textContent='请先保存令牌再手动触发';return}
-  dispatchSnapshot(60000,'手动抓取');
 });
 $('patClear').addEventListener('click',function(){setPat('');patUI()});
 patUI();
