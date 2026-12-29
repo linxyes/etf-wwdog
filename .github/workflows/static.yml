@@ -1,19 +1,18 @@
-# Build ETF snapshot from live public APIs and deploy to GitHub Pages
+# 发布静态站到 GitHub Pages
+# 由 update.yml 每轮推送新快照后通过 workflow_dispatch 显式触发（GITHUB_TOKEN 推送不会触发 push 事件）；
+# 修改页面或本文件时也会通过 push 触发一次。
 name: Deploy static content to Pages
 
 on:
+  workflow_dispatch:
   push:
     branches: ["main"]
-
-  # UTC 01:00-07:55 == Asia/Shanghai 09:00-15:55, Mon-Fri
-  schedule:
-    # Every 6 min, offset by 3 min from upstream (0,6,12,...) to avoid GitHub peak-minute skips
-    - cron: "3,9,15,21,27,33,39,45,51,57 1-7 * * 1-5"
-
-  workflow_dispatch:
+    paths:
+      - "index.html"
+      - ".github/workflows/static.yml"
 
 permissions:
-  contents: write
+  contents: read
   pages: write
   id-token: write
 
@@ -28,39 +27,11 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
-    env:
-      TZ: Asia/Shanghai
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           ref: main
-
-      - name: Daily baseline date
-        id: date
-        run: echo "today=$(date +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache daily baseline (20-day avg + intraday shape)
-        uses: actions/cache@v4
-        with:
-          path: data/cache.json
-          key: etf-baseline-${{ steps.date.outputs.today }}
-
-      - name: Generate snapshot from live APIs
-        run: python3 update_data.py
-
-      - name: Commit and push snapshot if changed
-        run: |
-          set -e
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/snapshot.js data/shares_history.json
-          if git diff --cached --quiet; then
-            echo "snapshot unchanged, skip commit"
-            exit 0
-          fi
-          git commit -m "snapshot $(date '+%m%d %H:%M') [skip ci]"
-          git push origin HEAD:main
 
       - name: Stage public files
         run: |
@@ -70,10 +41,12 @@ jobs:
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
