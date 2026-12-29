@@ -107,7 +107,8 @@ jobs:
             return 0
           }
 
-          now=$(date +%s)
+          job_start=$(date +%s)
+          now=$job_start
           dow=$(TZ=Asia/Shanghai date +%u)
           open_at=$(TZ=Asia/Shanghai date -d "today 09:00:00" +%s)
           close_end=$(TZ=Asia/Shanghai date -d "today 15:59:00" +%s)
@@ -116,7 +117,7 @@ jobs:
           if [ "$dow" -le 5 ] && [ "$now" -lt "$close_end" ]; then
             if [ "$now" -lt "$open_at" ]; then
               wait=$(( open_at - now ))
-              if [ "$wait" -le 3000 ]; then
+              if [ "$wait" -le 3600 ]; then
                 echo "[$(ts)] 未到开盘，等待至 09:00"
                 sleep "$wait"
               else
@@ -125,7 +126,7 @@ jobs:
                 exit $?
               fi
             fi
-            run_end=$(( $(date +%s) + 18000 ))   # 本段最长约 5 小时，留足余量不撞作业上限
+            run_end=$(( job_start + 18000 ))   # 从作业启动算起最多约 5 小时，留足余量不撞作业上限
             [ "$run_end" -gt "$close_end" ] && run_end="$close_end"
             echo "[$(ts)] 循环开始，本段运行至 $(date -d @"$run_end" '+%H:%M')"
             while [ "$(date +%s)" -lt "$run_end" ]; do
