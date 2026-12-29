@@ -76,6 +76,9 @@ button{cursor:pointer;font-weight:600}
 button:hover{border-color:var(--ink3)}
 button.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
 button.primary:hover{background:#333}
+.patbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:-4px 0 12px;padding:10px 12px;background:#fff;border:1px solid var(--line);border-radius:10px}
+.patbar input{font-family:inherit;font-size:12px;padding:6px 9px;border:1px solid var(--line);border-radius:8px;width:250px;max-width:100%;outline:none;color:var(--ink)}
+.patbar input:focus{border-color:var(--blue)}
 .muted{color:var(--ink3)}
 .tablewrap{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);overflow:auto}
 table{width:100%;border-collapse:collapse;min-width:1060px}
@@ -164,8 +167,16 @@ footer code{background:#f5f5f5;padding:2px 6px;border-radius:3px;font-size:11px;
   </div>
   <div class="grp">
     <button class="primary" id="refresh">立即刷新</button>
+    <button id="patToggle" type="button">令牌</button>
     <span class="muted" id="autoInfo" style="font-size:12px">自动刷新：—</span>
   </div>
+</div>
+<div class="patbar" id="patBar" style="display:none">
+  <span class="muted" style="font-size:12px">GitHub PAT（仅 etf-wwdog 仓库 Actions 写权限，用于快照过期自动修复 / 手动触发）：</span>
+  <input id="patInput" type="password" placeholder="ghp_..." autocomplete="off">
+  <button id="patSave" type="button">保存</button>
+  <button id="patClear" type="button">清除</button>
+  <span class="muted" id="patState" style="font-size:12px"></span>
 </div>
 <div class="tablewrap">
 <table id="tbl">
@@ -217,7 +228,7 @@ footer code{background:#f5f5f5;padding:2px 6px;border-radius:3px;font-size:11px;
     <p><b>20 日均额</b>：新浪日 K 成交量 × 当日均价估算，取快照交易日之前 20 个交易日，与实时成交额交叉验证误差小于 0.1%。</p>
     <p><b>同时点对齐</b>：上午 11:30 的成交额是「半天」，直接除「全天 20 日均额」没有意义。本页表格与顶部倍数均按同一口径处理：分母 = 20 日均额 × 该标的在此时点历史上平均已走完的比例，分子分母都代表「到此刻为止」。仅在行情日期为当日且处于交易时段时启用，盘前、节假日与收盘后按全天口径。</p>
     <p><b>份额（亿份）</b>：腾讯行情场内份额，日度更新。日度份额变化是信披新规后少数仍公开可验证的资金进出线索，比已停止披露的持有人名单更适合做当下判断；份额图随每日收盘后自动累积。</p>
-    <p><b>数据链路</b>：腾讯行情（qt.gtimg.cn 实时/份额）+ 新浪历史 K 线 → GitHub Actions 交易时段每 6 分钟采样 → GitHub Pages 静态托管。节假日与周末不更新。</p>
+    <p><b>数据链路</b>：腾讯行情（qt.gtimg.cn 实时/份额）+ 新浪历史 K 线 → GitHub Actions 交易时段每 6 分 30 秒采样 → GitHub Pages 静态托管。节假日与周末不更新；设置令牌后，页面发现快照超过 7 分钟未更新会自动补触发修复。</p>
   </div>
 </footer>
 </div>
@@ -487,10 +498,63 @@ $('rangeGrp').addEventListener('click',function(e){
 bindChartRange();
 render();
 loadShares(renderCharts);
-var AUTO={timer:null,tickTimer:null,nextAt:0,busy:false,fail:0,
-  interval:function(){return AUTO.fail>=3?300000:(marketState().trading?60000:600000)},
+var DISPATCH_URL='https://api.github.com/repos/linxyes/etf-wwdog/actions/workflows/update.yml/dispatches';
+var PAT_KEY='etfwwdog_pat';
+function pat(){try{return localStorage.getItem(PAT_KEY)||''}catch(e){return ''}}
+function setPat(v){try{if(v)localStorage.setItem(PAT_KEY,v);else localStorage.removeItem(PAT_KEY)}catch(e){}}
+function patUI(){
+  var has=!!pat(),st=$('patState');
+  st.textContent=has?'已保存（仅存本机浏览器）':'未设置 · 仅可重载静态快照';
+  $('patInput').value='';
+}
+function snapAgeSec(){
+  if(!S||!S.generated_at)return Infinity;
+  var ms=Date.parse(String(S.generated_at).replace(' ','T')+'+08:00');
+  return isNaN(ms)?Infinity:(Date.now()-ms)/1000;
+}
+function inAutoWindow(){
+  var b=bjNow();
+  return b.weekday!=='Sat'&&b.weekday!=='Sun'&&b.t>=550&&b.t<=910;
+}
+var LAST_DISPATCH=0, FIX_BUSY=false, AUTO_FIX_GAP=180000, SNAP_MAX_AGE=420;
+function dispatchSnapshot(minGap,label){
+  var t=pat();
+  if(!t)return false;
+  if(Date.now()-LAST_DISPATCH<(minGap||AUTO_FIX_GAP))return false;
+  if(FIX_BUSY)return false;
+  LAST_DISPATCH=Date.now();FIX_BUSY=true;
+  var el=$('autoInfo');el.textContent='已触发'+label+' · 等待新快照…';
+  fetch(DISPATCH_URL,{
+    method:'POST',
+    headers:{'Authorization':'Bearer '+t,'Accept':'application/vnd.github+json','Content-Type':'application/json'},
+    body:JSON.stringify({ref:'main',inputs:{force:true}})
+  }).then(function(r){
+    if(r.status===204){
+      el.textContent='已触发'+label+' · 约 30~60 秒后更新';
+      AUTO.fastUntil=Date.now()+120000;AUTO.schedule();
+    }else if(r.status===401||r.status===403){
+      el.textContent='令牌无效或权限不足（需 Actions 写权限）';
+      $('patBar').style.display='flex';patUI();
+    }else{
+      el.textContent='触发失败 HTTP '+r.status;
+    }
+  }).catch(function(e){el.textContent='触发失败：'+e.message}).finally(function(){FIX_BUSY=false});
+  return true;
+}
+function autoFixTick(){
+  if(!pat()||!inAutoWindow())return;
+  var age=snapAgeSec();
+  if(isFinite(age)&&age<=SNAP_MAX_AGE)return;
+  dispatchSnapshot(AUTO_FIX_GAP,'快照修复');
+}
+var AUTO={timer:null,tickTimer:null,fixTimer:null,nextAt:0,busy:false,fail:0,fastUntil:0,
+  interval:function(){
+    if(Date.now()<AUTO.fastUntil)return 20000;
+    return AUTO.fail>=3?300000:(marketState().trading?60000:600000);
+  },
   info:function(){
     var st=marketState(),el=$('autoInfo');
+    if(Date.now()-LAST_DISPATCH<60000){el.textContent='已触发抓取 · 等待新快照…';return}
     if(AUTO.fail>=3){el.textContent='连续失败 · 5分钟后重试';return}
     if(!st.trading){el.textContent='非交易时段 · 每10分钟自动刷新';return}
     el.textContent='交易时段 · '+Math.max(0,Math.round((AUTO.nextAt-Date.now())/1000))+'s 后自动刷新';
@@ -501,6 +565,7 @@ var AUTO={timer:null,tickTimer:null,nextAt:0,busy:false,fail:0,
   },
   run:function(){
     if(AUTO.busy)return;
+    if(pat()&&dispatchSnapshot(60000,'即时抓取')){AUTO.schedule();return}
     AUTO.busy=true;
     var btn=$('refresh');btn.textContent='刷新中…';btn.disabled=true;
     reload(function(ok){
@@ -511,8 +576,21 @@ var AUTO={timer:null,tickTimer:null,nextAt:0,busy:false,fail:0,
   }
 };
 AUTO.tickTimer=setInterval(AUTO.info,1000);
+AUTO.fixTimer=setInterval(autoFixTick,10000);
 $('refresh').addEventListener('click',AUTO.run);
+$('patToggle').addEventListener('click',function(){
+  var b=$('patBar'),open=b.style.display!=='flex';
+  b.style.display=open?'flex':'none';if(open)patUI();
+});
+$('patSave').addEventListener('click',function(){
+  var v=$('patInput').value.trim();
+  if(!/^gh[pousr]_/.test(v)){$('patState').textContent='令牌格式不正确（应以 ghp_ 等开头）';return}
+  setPat(v);patUI();
+});
+$('patClear').addEventListener('click',function(){setPat('');patUI()});
+patUI();
 AUTO.schedule();
+autoFixTick();
 })();
 </script>
 </body>
