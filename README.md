@@ -32,7 +32,7 @@ python3 update_data.py --push    # 有变化且距上次>5分钟时 git commit+p
 ## 定时
 
 - `.github/workflows/update.yml`：北京工作日 **09:10–15:10 每 6 分 30 秒**抓一轮。cron 按 13 分钟锚点唤醒（UTC 01:10–07:01），每个短 run 抓两帧、间隔严格 390 秒，即抓即退，不再用长循环占用并发组。单轮抓取硬超时 180 秒，失败或产物时间异常时 45 秒后重试一次，仍失败则保留旧快照、等待下一锚点；产物写回前先对齐远端并重试推送，成功后显式 dispatch 发布 Pages。窗口外不自动抓取。
-- **快照自动修复**：页面每 10 秒检查 `snapshot.js` 的 `generated_at`（北京时间），在交易窗口内若快照超过 **7 分钟**未更新（含无法解析/停在前一日），且距上次触发超过 3 分钟，会用浏览器本地保存的 GitHub PAT 自动 POST `workflow_dispatch`（`force: true`）补抓一轮。点页面「令牌」填入仅 `etf-wwdog` 仓库 Actions 写权限的 PAT 即开启；未填令牌时页面仍每 60 秒重载静态快照，「立即刷新」也能手动触发。
+- **快照自动修复**：页面每 10 秒检查 `snapshot.js` 的 `generated_at`（北京时间），在交易窗口内若快照超过 **7 分钟**未更新（含无法解析/停在前一日），且距上次触发超过 3 分钟，会用浏览器本地保存的 GitHub PAT 自动 POST `workflow_dispatch`（`force: true`）补抓一轮。点页面「设置令牌 · 自动修复」填入仅 `etf-wwdog` 仓库 Actions 写权限的 PAT 并保存即开启，展开面板内「手动触发抓取」可随时强制补抓一轮；未填令牌时页面仍每 60 秒重载静态快照，「立即刷新」也能手动触发。
 - `.github/workflows/static.yml`：只负责把 `index.html` 与两份数据文件发布到 GitHub Pages，由 update.yml 每帧推送后 dispatch，修改页面时也可由 push 触发。快照提交带 `[skip ci]`。
 
 ## 合规
