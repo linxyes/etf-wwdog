@@ -11,7 +11,7 @@
 |---|---|
 | 实时行情 | 腾讯 `qt.gtimg.cn` 批量接口（外盘/内盘/成交额/份额，无认证） |
 | 历史基线 | 新浪 `quotes.sina.cn` 日K（20日均额=量×均价）+ 5分钟K（48时点日内分布曲线，支撑盘中同时点对齐） |
-| 快照生成 | GitHub Actions 交易时段每 6 分钟运行 `update_data.py`，输出 `data/snapshot.js`（含判定结论）与列式紧凑 `data/shares_history.json` |
+| 快照生成 | GitHub Actions 交易时段自持循环，约每 5 分钟运行 `update_data.py`，输出 `data/snapshot.js`（含判定结论）与列式紧凑 `data/shares_history.json` |
 | 前端 | 单静态页 `index.html`，消费服务端快照、60秒自刷新、排序/范围筛选、份额变化与加仓指数图 |
 
 ## 指标口径
@@ -31,7 +31,8 @@ python3 update_data.py --push    # 有变化且距上次>5分钟时 git commit+p
 
 ## 定时
 
-`.github/workflows/static.yml`：UTC `3,9,...,57 1-7 * * 1-5`，即北京时间周一至周五 09:03–15:57 每 6 分钟一次；快照提交带 `[skip ci]`，不触发级联部署；Pages 仅发布 `index.html` 与两份数据文件。
+- `.github/workflows/update.yml`：交易时段（北京 09:00–15:59）自持循环，约每 5 分钟抓一轮、提交并推送快照，再显式 dispatch 发布 Pages；单段最长约 5 小时，未到收盘会自动续派下一段。GitHub 高频 cron 实测被大量丢弃（每 6 分钟一次只跑到 1~1.5 小时一次），因此 schedule 仅保留北京 08–15 点每小时一次的兜底触发。非交易时段（手动/收盘后/周末）只跑一轮。
+- `.github/workflows/static.yml`：只负责把 `index.html` 与两份数据文件发布到 GitHub Pages，由 update.yml 每轮推送后 dispatch，修改页面时也可由 push 触发。快照提交带 `[skip ci]`。
 
 ## 合规
 
