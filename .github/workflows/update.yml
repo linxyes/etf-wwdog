@@ -96,7 +96,7 @@ jobs:
             # 1) 抓取并写 data/snapshot.js；硬超时 180s，失败或产物时间不对 45s 后重试一次
             local ok=0 attempt new_age
             for attempt in 1 2; do
-              if timeout --kill-after=10 180 python3 -u update_data.py; then
+              if timeout --kill-after=5 120 python3 -u update_data.py; then
                 new_age=$(snap_age)
                 if [ "$new_age" -le 240 ]; then
                   ok=1
@@ -106,7 +106,7 @@ jobs:
               else
                 echo "[$(ts)] 第 ${attempt} 次抓取失败，保留旧快照"
               fi
-              [ "$attempt" -eq 1 ] && sleep 45
+              [ "$attempt" -eq 1 ] && sleep 15
             done
             if [ "$ok" -ne 1 ]; then
               echo "[$(ts)] 连续两次抓取失败，等待下一锚点/自愈补抓"
