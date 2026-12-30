@@ -1,4 +1,4 @@
-# 交易时段每 6 分 30 秒产出一次快照：cron 按 13 分钟锚点唤醒，每个 run 抓两帧（间隔 390 秒），
+# 交易时段每 4 分钟产出一次快照：cron 按 13 分钟锚点唤醒，每个 run 抓两帧（间隔 240 秒），
 # 仅在北京工作日 09:10-15:10 抓取；每次即抓即退，不用长循环占用并发组。
 # 单轮抓取硬超时 180 秒，失败 45 秒后重试一次；页面在快照超过 7 分钟时自动补触发修复。
 name: Update ETF snapshot
@@ -165,11 +165,11 @@ jobs:
                 exit 0
               fi
               age=$(snap_age)
-              if [ "$age" -lt 390 ]; then
-                echo "[$(ts)] 快照年龄 ${age}s < 390s，跳过"
+              if [ "$age" -lt 240 ]; then
+                echo "[$(ts)] 快照年龄 ${age}s < 240s，跳过"
                 exit 0
               fi
-              echo "[$(ts)] 巡检触发：快照年龄 ${age}s，达到 390s，开始抓取"
+              echo "[$(ts)] 巡检触发：快照年龄 ${age}s，达到 240s，开始抓取"
             fi
             echo "[$(ts)] 手动/自愈触发，抓取单帧"
             do_round force
@@ -194,7 +194,7 @@ jobs:
             if [ "$age" -lt 240 ]; then
               S=$(( 240 - age ))
             else
-              if do_round; then S=$(( 390 - ( $(date +%s) - T0 ) )); else S=45; fi
+              if do_round; then S=$(( 240 - ( $(date +%s) - T0 ) )); else S=45; fi
             fi
             [ "$S" -gt 60 ] && S=60
             [ "$S" -lt 1 ] && S=1
