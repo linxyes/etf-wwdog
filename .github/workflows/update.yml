@@ -5,14 +5,11 @@ name: Update ETF snapshot
 
 on:
   schedule:
-    # UTC 工作日 01:10-07:01 = 北京 09:10-15:01，锚点间隔 13 分钟（两帧 6:30 严格衔接）
-    - cron: '10,23,36,49 1 * * 1-5'
-    - cron: '2,15,28,41,54 2 * * 1-5'
-    - cron: '7,20,33,46,59 3 * * 1-5'
-    - cron: '12,25,38,51 4 * * 1-5'
-    - cron: '4,17,30,43,56 5 * * 1-5'
-    - cron: '9,22,35,48 6 * * 1-5'
-    - cron: '1 7 * * 1-5'
+    # UTC 工作日锚点 + 每 10 分钟冗余唤醒（北京 09:10-15:10）
+    # 命中后进入自持长循环，每 6:30 抓一帧直到本段窗口结束
+    - cron: '10,20,30,40,50 1 * * 1-5'
+    - cron: '*/10 2-6 * * 1-5'
+    - cron: '0,10 7 * * 1-5'
   workflow_dispatch:
     inputs:
       mode:
@@ -35,13 +32,13 @@ permissions:
 
 # 定时锚点与手动触发分开并发组，避免自愈 dispatch 排队；产物写回靠 fetch/reset 重试防冲突
 concurrency:
-  group: etf-update-${{ github.event_name == 'schedule' && 'loop' || 'manual' }}
+  group: etf-update
   cancel-in-progress: false
 
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 200
     env:
       TZ: Asia/Shanghai
     steps:
@@ -179,24 +176,28 @@ jobs:
             exit $?
           fi
 
-          now=$(date +%s)
-          open_at=$(TZ=Asia/Shanghai date -d "today 09:10:00" +%s)
-          close_at=$(TZ=Asia/Shanghai date -d "today 15:10:00" +%s)
-          if [ "$now" -lt "$open_at" ] || [ "$now" -gt "$close_at" ]; then
+          HM0=$(TZ=Asia/Shanghai date +%H%M)
+          if [ "$HM0" -ge 910 ] && [ "$HM0" -lt 1210 ]; then
+            WIN_END=$(TZ=Asia/Shanghai date -d "today 12:10:00" +%s)
+          elif [ "$HM0" -ge 1210 ] && [ "$HM0" -le 1510 ]; then
+            WIN_END=$(TZ=Asia/Shanghai date -d "today 15:10:00" +%s)
+          else
             echo "[$(ts)] 窗口外（09:10-15:10 北京），不抓取"
             exit 0
           fi
-
-          anchor=$now
-          second=$(( anchor + 390 ))
-          echo "[$(ts)] 锚点开始，窗口截止 $(TZ=Asia/Shanghai date -d @"$close_at" '+%H:%M:%S')"
-          do_round
-          if [ "$second" -le "$close_at" ]; then
-            wait=$(( second - $(date +%s) ))
-            [ "$wait" -gt 0 ] && sleep "$wait"
-            if [ "$(date +%s)" -le "$close_at" ]; then
-              echo "[$(ts)] 第二帧开始"
-              do_round
+          HARD_END=$(( $(date +%s) + 185 * 60 ))
+          [ "$WIN_END" -gt "$HARD_END" ] && WIN_END=$HARD_END
+          echo "[$(ts)] 长循环开始，窗口截止 $(TZ=Asia/Shanghai date -d @"$WIN_END" '+%H:%M:%S')"
+          while [ "$(date +%s)" -lt "$WIN_END" ]; do
+            T0=$(date +%s)
+            age=$(snap_age)
+            if [ "$age" -lt 240 ]; then
+              S=$(( 240 - age ))
+            else
+              if do_round; then S=$(( 390 - ( $(date +%s) - T0 ) )); else S=45; fi
             fi
-          fi
-          echo "[$(ts)] 锚点结束"
+            [ "$S" -gt 60 ] && S=60
+            [ "$S" -lt 1 ] && S=1
+            sleep "$S"
+          done
+          echo "[$(ts)] 长循环结束"
