@@ -31,7 +31,7 @@ HUIJIN = {"510300": 735.13, "510310": 558.94, "510050": 487.59, "510330": 420.28
 ETF300 = {"510300", "159919", "510310", "510330", "510050"}
 CORE = [c for c, _ in ETF_LIST if c in HUIJIN]
 
-def get(url, gbk=False, timeout=15, retries=2):
+def get(url, gbk=False, timeout=8, retries=1):
     for i in range(retries + 1):
         try:
             req = urllib.request.Request(url, headers=UA)
@@ -39,7 +39,7 @@ def get(url, gbk=False, timeout=15, retries=2):
             return raw.decode("gbk" if gbk else "utf-8", "ignore")
         except Exception:
             if i == retries: raise
-            time.sleep(2)
+            time.sleep(1)
 
 def mkt(code): return ("sh" if code[0] in "58" else "sz") + code
 
@@ -88,15 +88,20 @@ def refresh_cache(today):
     if c.get("date") == today and len(c.get("avg20", {})) >= len(ETF_LIST) - 2:
         return c
     print(f"[cache] 刷新 20日均额+日内分布 {today} ...", flush=True)
-    for code, _ in ETF_LIST:
+    from concurrent.futures import ThreadPoolExecutor
+    def one(code):
         try:
             a20, hist = refresh_daily(code, today)
-            c["avg20"][code] = a20
-            c["hist"][code] = hist
-            c["shape"][code] = refresh_shape(code, today)
+            return code, a20, hist, refresh_shape(code, today)
         except Exception as e:
-            print(f"[cache] {code} 失败: {e}")
-        time.sleep(0.3)
+            print(f"[cache] {code} 失败: {e}", flush=True)
+            return code, None, None, None
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for code, a20, hist, shape in ex.map(one, [k for k, _ in ETF_LIST]):
+            if a20 is not None:
+                c["avg20"][code] = a20
+                c["hist"][code] = hist
+                c["shape"][code] = shape
     c["date"] = today
     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
     json.dump(c, open(CACHE, "w"))
