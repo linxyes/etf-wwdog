@@ -15,6 +15,10 @@ on:
     - cron: '1 7 * * 1-5'
   workflow_dispatch:
     inputs:
+      mode:
+        description: "外部巡检填 schedule_check 走间隔门槛，留空立即抓取"
+        type: string
+        default: ""
       force:
         description: '忽略交易时段强制抓取一轮（网页自愈/立即刷新用）'
         type: boolean
@@ -60,6 +64,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
+          MODE: ${{ github.event.inputs.mode || '' }}
         run: |
           set +e
           git config user.name "github-actions[bot]"
@@ -153,6 +158,22 @@ jobs:
           }
 
           if [ "$EVENT" != "schedule" ]; then
+            if [ "$MODE" = "schedule_check" ]; then
+              now=$(date +%s)
+              open_at=$(TZ=Asia/Shanghai date -d "today 09:10:00" +%s)
+              close_at=$(TZ=Asia/Shanghai date -d "today 15:10:00" +%s)
+              dow=$(TZ=Asia/Shanghai date +%u)
+              if [ "$dow" -gt 5 ] || [ "$now" -lt "$open_at" ] || [ "$now" -gt "$close_at" ]; then
+                echo "[$(ts)] 非抓取时段，跳过"
+                exit 0
+              fi
+              age=$(snap_age)
+              if [ "$age" -lt 390 ]; then
+                echo "[$(ts)] 快照年龄 ${age}s < 390s，跳过"
+                exit 0
+              fi
+              echo "[$(ts)] 巡检触发：快照年龄 ${age}s，达到 390s，开始抓取"
+            fi
             echo "[$(ts)] 手动/自愈触发，抓取单帧"
             do_round force
             exit $?
